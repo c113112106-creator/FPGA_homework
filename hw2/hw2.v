@@ -1,14 +1,14 @@
 `timescale 1ns / 1ps
 
-module TOP_923_2(
+module top_pwmgo(
 	input clk,rst,
 	input change,
-	output led_go,
-	output [3:0]seg7_outlect,
-	output [7:0]seg7_out
+	input change_fast,
+	output led_go
 );
-	wire [7:0]frequency;
-	wire duty,div,seg_clk,change_set;
+	wire [3:0] state_ref,state_fast;
+	wire [7:0] frequency,duty;
+	wire change_set,vga_clk,light_clk,change_fast_set;
 	
 	button U0(
 		.click(change_set),
@@ -17,56 +17,181 @@ module TOP_923_2(
 		.rst(rst)
 	);
 	
-	division U1(
+	button U1(
+		.click(change_fast_set),
+		.btn(change_fast),
+		.clk(clk),
+		.rst(rst)
+	);
+	
+	division U2(
 		.rst(rst),
-		.seg_clk(seg_clk),
+		.vga_clk(vga_clk),
 		.clk(clk)
 	);
 	
-	frequency_state U2(
+	light_fast U3(
+		.change_fast_set(change_fast_set),
+		.light_clk(light_clk),
+		.state_fast(state_fast),
+		.clk(clk),
+		.state_ref(state_ref),
+		.rst(rst)
+	);
+	
+	frequency_state U4(
 		.clk(clk),
 		.rst(rst),
 		.state_ref(state_ref),
 		.change_set(change_set),
-		,frequency(frequency)
-	);
+		.frequency(frequency)
+	);	
 	
-	segcontrol U3(
-		.rst(rst),
-		.seg7_outlect(seg7_outlect),
-		.seg7_out(seg7_out),
-		.in1(state_ref),
-		.in2(4'd0),
-		.in3(frequency[7:4]),
-		.in4(frequency[3:0]),
-		.clk(seg_clk)
-	);
-	
-	pwm U4(
+	pwm U6(
 		.clk(clk),
 		.rst(rst),
 		.pwm_out(led_go),
 		.duty(duty)
 	);
 	
-	duty_countrol U5(
-		.clk(clk),
+	duty_countrol U7(
 		.rst(rst),
 		.duty(duty),
-		.frequency(frequency)
+		.frequency(frequency),
+		.light_clk(light_clk)
 	);
 endmodule
 
+module light_fast(
+	input clk,rst,
+	input change_fast_set,
+	input [3:0]state_ref,
+	output reg [3:0]state_fast,
+	output reg  light_clk
+	);
+	reg [27:0]countclk;
+	parameter base=5'd14;///////////////////////////////////////////
+	always@(posedge clk or posedge rst)begin
+		if(rst)begin
+			light_clk<=0;
+		end
+		else begin
+			case(state_ref)
+				4'd0:begin
+					light_clk=countclk[base+0+state_fast];
+				end
+				4'd1:begin
+					light_clk=countclk[base+1+state_fast];;
+				end
+				4'd2:begin
+					light_clk=countclk[base+2+state_fast];;
+				end
+				4'd3:begin
+					light_clk=countclk[base+3+state_fast];;
+				end
+				4'd4:begin
+					light_clk=countclk[base+4+state_fast];;
+				end
+				4'd5:begin
+					light_clk=countclk[base+5+state_fast];;
+				end
+				default:begin
+					light_clk=countclk[base+0+state_fast];
+				end
+			endcase
+		end
+	end
+	always@(posedge clk or posedge rst)begin
+		if(rst)begin
+			countclk<=28'd0;
+		end
+		else begin
+			countclk <= countclk+28'd1;
+		end
+	end
+	
+	always@(posedge clk or posedge rst)begin
+		if(rst)begin
+			state_fast<=4'd0;
+		end
+		else begin
+			if(change_fast_set)begin
+				state_fast<=state_fast+1;
+				if(state_fast>=4'd5)begin
+					state_fast<=4'd0;
+				end
+			end
+			else begin
+				state_fast<=state_fast;
+			end
+		end
+	end
+endmodule
+
+module frequency_state(
+	input clk,rst,
+	input change_set,
+	output reg [3:0]state_ref,
+	output reg [7:0]frequency
+	);
+	always@(posedge clk or posedge rst)begin
+		if(rst)begin
+			state_ref<=4'd0;
+		end
+		else begin
+			if(change_set)begin
+				state_ref<=state_ref+1;
+				if(state_ref>=4'd5)begin
+					state_ref<=4'd0;
+				end
+			end
+			else begin
+				state_ref<=state_ref;
+			end
+		end
+	end
+	always@(*)begin
+		if(rst)begin
+			frequency=8'd1;
+		end
+		else begin
+			case(state_ref)
+				4'd0:begin
+					frequency=8'd1;
+				end
+				4'd1:begin
+					frequency=8'd2;
+				end
+				4'd2:begin
+					frequency=8'd4;
+				end
+				4'd3:begin
+					frequency=8'd8;
+				end
+				4'd4:begin
+					frequency=8'd16;
+				end
+				4'd5:begin
+					frequency=8'd32;
+				end
+				default:begin
+					frequency=8'd1;
+				end
+			endcase
+		end
+	end
+endmodule
+
 module duty_countrol(
-	input clk,
     input rst,
+	input light_clk,
 	input [7:0] frequency,
     output reg [7:0] duty
 	);
 	parameter lighter =1'd0,
 			  darker  =1'd1;
 	reg state;
-	always @(posedge clk or posedge rst) begin
+	always @(posedge light_clk or posedge rst) begin
 		if (rst) begin
             duty<=8'd255;
 			state<=darker;
@@ -74,7 +199,7 @@ module duty_countrol(
         else begin
 			case(state)
 				darker:begin
-					if (duty >=frequency)begin
+					if(duty >=frequency)begin
 						duty<=duty-frequency;
 					end
 					else begin
@@ -83,7 +208,7 @@ module duty_countrol(
 					end
 				end
 				lighter:begin
-					if (duty<=8'd255-frequency)begin
+					if(duty<=8'd255-frequency)begin
 						duty<=duty+frequency;
 					end
 					else begin
@@ -129,10 +254,10 @@ endmodule
 
 module division(
 	input clk,rst,
-	output seg_clk
+	output vga_clk
 	);
 	reg [27:0]cnt;
-	assign seg_clk=cnt[12];
+	assign vga_clk=cnt[1];///////////////////
 	always@(posedge clk or posedge rst)begin
 		if(rst)begin
 			cnt<=28'd0;
@@ -156,7 +281,7 @@ module button(
 		end
 		else begin
 			if(btn==1'b1)begin
-				if(decnt<24'h00000A)begin
+				if(decnt<24'hFFFFFF)begin
 					decnt<=decnt+24'd1;
 					sig<=1'b0;
 				end
@@ -180,96 +305,4 @@ module button(
 		end
 	end
 	assign click=sig&~sig_dly;
-endmodule
-
-module segcontrol(
-	input [3:0]in1,in2,in3,in4,
-	input clk,rst,
-	output reg[3:0]seg7_outlect,
-	output reg[7:0]seg7_out
-	);
-	reg [3:0]display_value;
-	always@(posedge clk or posedge rst)begin
-		if(rst)begin
-			seg7_outlect<=4'b0111;
-		end
-		else begin
-			seg7_outlect<={seg7_outlect[2:0],seg7_outlect[3]};
-		end
-	end
-	always@(*)begin
-		case(seg7_outlect)
-			4'b0111:begin
-				display_value<=in1;
-			end
-			4'b1011:begin
-				display_value<=in2;
-			end
-			4'b1101:begin
-				display_value<=in3;
-			end
-			4'b1110:begin
-				display_value<=in4;
-			end
-			default:begin
-				display_value<=4'b0000;
-			end
-		endcase
-	end
-	
-	always@(*)begin
-		case(display_value)
-			4'd0:begin
-				seg7_out=8'b11000000;
-			end
-			4'd1:begin
-				seg7_out=8'b11111001;
-			end
-			4'd2:begin
-				seg7_out=8'b10100100;
-			end
-			4'd3:begin
-				seg7_out=8'b10110000;
-			end
-			4'd4:begin
-				seg7_out=8'b10011001;
-			end
-			4'd5:begin
-				seg7_out=8'b10010010;
-			end
-			4'd6:begin
-				seg7_out=8'b10000010;
-			end
-			4'd7:begin
-				seg7_out=8'b11111000;
-			end
-			4'd8:begin
-				seg7_out=8'b10000000;
-			end
-			4'd9:begin
-				seg7_out=8'b10010000;
-			end
-			4'd10:begin
-				seg7_out=8'b10001000;
-			end
-			4'd11:begin
-				seg7_out=8'b10000011;
-			end
-			4'd12:begin
-				seg7_out=8'b11000110;
-			end
-			4'd13:begin
-				seg7_out=8'b10100001;
-			end
-			4'd14:begin
-				seg7_out=8'b10000110;
-			end
-			4'd15:begin
-				seg7_out=8'b10001110;
-			end
-			default:begin
-				seg7_out=8'b11111111;
-			end
-		endcase
-	end
 endmodule
